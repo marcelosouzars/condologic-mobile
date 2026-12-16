@@ -15,6 +15,19 @@ class _CameraScreenState extends State<CameraScreen> {
   CameraController? _controller;
   List<CameraDescription>? cameras;
   bool _isReady = false;
+  bool _lanternaLigada = false;
+
+  // Lanterna: ajuda muito em medidores dentro de caixas ou shafts escuros
+  Future<void> _alternarLanterna() async {
+    if (_controller == null) return;
+    try {
+      _lanternaLigada = !_lanternaLigada;
+      await _controller!.setFlashMode(_lanternaLigada ? FlashMode.torch : FlashMode.off);
+      if (mounted) setState(() {});
+    } catch (e) {
+      print("Erro na lanterna: $e");
+    }
+  }
 
   @override
   void initState() {
@@ -32,6 +45,10 @@ class _CameraScreenState extends State<CameraScreen> {
           enableAudio: false,
         );
         await _controller!.initialize();
+        try {
+          await _controller!.setFlashMode(FlashMode.off);
+          await _controller!.setFocusMode(FocusMode.auto);
+        } catch (_) {}
         if (mounted) {
           setState(() {
             _isReady = true;
@@ -54,7 +71,11 @@ class _CameraScreenState extends State<CameraScreen> {
     if (_controller!.value.isTakingPicture) return;
 
     try {
+      // Se a lanterna estava ligada, a foto sai com ela acesa e depois desligamos
       final XFile file = await _controller!.takePicture();
+      if (_lanternaLigada) {
+        try { await _controller!.setFlashMode(FlashMode.off); } catch (_) {}
+      }
       Navigator.pop(context, file.path); // Retorna o caminho da foto
     } catch (e) {
       print("Erro ao tirar foto: $e");
@@ -78,6 +99,20 @@ class _CameraScreenState extends State<CameraScreen> {
           Positioned.fill(
             child: CameraPreview(_controller!),
           ),
+
+          // Toque na tela para focar (fica atrás dos botões)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: (d) {
+                final size = MediaQuery.of(context).size;
+                try {
+                  _controller?.setFocusPoint(Offset(d.localPosition.dx / size.width, d.localPosition.dy / size.height));
+                } catch (_) {}
+              },
+            ),
+          ),
+
           
           // ==========================================
           // A "PONTARIA" (MIRA VERMELHA) VOLTOU!
@@ -142,6 +177,16 @@ class _CameraScreenState extends State<CameraScreen> {
                   child: const Icon(Icons.camera, color: Colors.white, size: 40),
                 ),
               ),
+            ),
+          ),
+
+          // Botão da lanterna (no topo à direita)
+          Positioned(
+            top: 50,
+            right: 20,
+            child: IconButton(
+              icon: Icon(_lanternaLigada ? Icons.flash_on : Icons.flash_off, color: Colors.white, size: 35),
+              onPressed: _alternarLanterna,
             ),
           ),
 

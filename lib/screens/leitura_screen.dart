@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import '../services/http_auth.dart' as http; // envia o token de login junto
 import 'package:image/image.dart' as img;
 import 'package:connectivity_plus/connectivity_plus.dart'; 
 import 'camera_screen.dart';
@@ -63,8 +63,23 @@ class _LeituraScreenState extends State<LeituraScreen> {
       img.Image? originalImage = img.decodeImage(bytes);
       if (originalImage == null) throw Exception("Falha ao decodificar imagem");
 
-      img.Image resizedImage = img.copyResize(originalImage, width: 800);
-      String base64Image = base64Encode(img.encodeJpg(resizedImage, quality: 80));
+      // MELHORIA DE PRECISÃO: antes a foto inteira era reduzida para 800px e os
+      // números ficavam pequenos demais para a IA. Agora: corrige a rotação,
+      // recorta a faixa central (onde fica a mira vermelha) e manda em alta resolução.
+      img.Image orientada = img.bakeOrientation(originalImage);
+      final int larguraCorte = (orientada.width * 0.90).round();
+      final int alturaCorte = (orientada.height * 0.40).round();
+      img.Image recorte = img.copyCrop(
+        orientada,
+        x: ((orientada.width - larguraCorte) / 2).round(),
+        y: ((orientada.height - alturaCorte) / 2).round(),
+        width: larguraCorte,
+        height: alturaCorte,
+      );
+      if (recorte.width > 1600) {
+        recorte = img.copyResize(recorte, width: 1600);
+      }
+      String base64Image = base64Encode(img.encodeJpg(recorte, quality: 90));
       
       bool internetOK = await _temInternetReal();
       
@@ -80,6 +95,8 @@ class _LeituraScreenState extends State<LeituraScreen> {
       Map envio = {
         'image': base64Image,
         'medidor_id': widget.medidor['id'],
+        'tenant_id': widget.unidade['tenant_id'],
+        'leitura_anterior': widget.medidor['leitura_anterior'],
         'apenas_ler': true 
       };
 
@@ -88,14 +105,16 @@ class _LeituraScreenState extends State<LeituraScreen> {
           Uri.parse('$_baseUrl/api/leitura/processar-ia'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode(envio),
-        ).timeout(const Duration(seconds: 30));
+        ).timeout(const Duration(seconds: 60)); // duas IAs lendo juntas podem levar mais tempo
 
         if (response.statusCode == 200) {
           var data = jsonDecode(response.body);
           double valorIA = double.tryParse(data['leitura'].toString()) ?? 0.0;
+          // Aviso quando as duas IAs discordam ou a leitura parece estranha
+          String aviso = (data['aviso'] ?? '').toString();
           if (mounted) {
             setState(() => _isProcessing = false);
-            _mostrarDialogoConfirmacao(valorIA, base64Image, path, isOffline: false);
+            _mostrarDialogoConfirmacao(valorIA, base64Image, path, isOffline: false, aviso: aviso);
           }
         } else {
           if (mounted) {
@@ -108,7 +127,7 @@ class _LeituraScreenState extends State<LeituraScreen> {
       } on TimeoutException catch (_) {
         if (mounted) { 
           setState(() => _isProcessing = false); 
-          _mostrarErro("DIAGNÓSTICO: Timeout de 30s. O Render demorou demais.");
+          _mostrarErro("DIAGNÓSTICO: Timeout de 60s. O Render demorou demais.");
           _mostrarDialogoConfirmacao(0.0, base64Image, path, isOffline: true); 
         }
       } catch (e) {
@@ -124,7 +143,7 @@ class _LeituraScreenState extends State<LeituraScreen> {
     } 
   }
 
-  void _mostrarDialogoConfirmacao(double valorIA, String base64Image, String path, {required bool isOffline}) {
+  void _mostrarDialogoConfirmacao(double valorIA, String base64Image, String path, {required bool isOffline, String aviso = ''}) {
     int casasDecimais = widget.medidor['digitos_vermelhos'] ?? 3;
     TextEditingController controller = TextEditingController(text: (valorIA > 0 && !isOffline) ? valorIA.toStringAsFixed(casasDecimais).replaceAll('.', ',') : "");
 
@@ -155,6 +174,18 @@ class _LeituraScreenState extends State<LeituraScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (aviso.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: Colors.orange[100], borderRadius: BorderRadius.circular(10)),
+                        child: Row(children: [
+                          const Icon(Icons.warning_amber_rounded, color: Colors.orange),
+                          const SizedBox(width: 8),
+                          Expanded(child: Text(aviso, style: TextStyle(fontSize: 13, color: Colors.orange[900], fontWeight: FontWeight.w600))),
+                        ]),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Text((!isOffline && valorIA > 0) ? "Valor lido pela IA. Você pode corrigir:" : "Digite o valor que está no relógio:"),
                     const SizedBox(height: 15),
                     TextField(

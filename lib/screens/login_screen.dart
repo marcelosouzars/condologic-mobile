@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import '../services/http_auth.dart' as http; // envia o token de login junto
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dashboard_screen.dart';
 import 'selecao_condominio_screen.dart';
@@ -96,6 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (response.statusCode == 200) {
         final userData = jsonDecode(response.body);
         final prefs = await SharedPreferences.getInstance();
+        await http.salvarToken(userData['token']);
         
         // CARIMBO DE DATA: Registra o momento exato do login
         userData['login_time'] = DateTime.now().toIso8601String();

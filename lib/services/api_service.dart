@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
-import 'package:http/http.dart' as http;
+import 'http_auth.dart' as http; // envia o token de login junto
 import '../database_helper.dart';
 
 class ApiService {
